@@ -1,164 +1,311 @@
 openapi: 3.0.3
 info:
-  title: API Fédération agricole
-  version: 2.0.0
+  title: API Fédération des Collectivités Agricoles
+  description: |-
+    API complète pour la gestion de la fédération, des collectivités, des membres,
+    des cotisations, de la trésorerie, des activités, de l'assiduité et des statistiques.
+    Conforme au cahier des charges PROG3 – TD Final (2025-2026) avec les mises à jour
+    du 21 avril 2026 (B-2 : nouvelles conditions d'admission, H : statistiques fédération).
+  version: 2.1.0
+
+tags:
+  - name: Collectivités
+    description: Opérations sur les collectivités (création, autorisation, consultation)
+  - name: Membres
+    description: Admission, transfert, démission, gestion des membres
+  - name: Cotisations
+    description: Plans de cotisation, encaissements, reversements
+  - name: Comptabilité
+    description: Comptes bancaires, mobile money, caisse, mouvements
+  - name: Activités
+    description: Activités obligatoires et exceptionnelles (collectivités et fédération)
+  - name: Assiduité
+    description: Relevés de présence, excuses, taux d'assiduité
+  - name: Statistiques locales
+    description: Rapports et indicateurs par collectivité
+  - name: Statistiques fédération
+    description: Rapports globaux mensuels et annuels (nouveau H)
+
 paths:
+  # ==============================================================
+  # SECTION A – OUVERTURE D'UNE COLLECTIVITÉ
+  # ==============================================================
   /collectivites:
+    get:
+      tags: [Collectivités]
+      summary: Lister les collectivités avec filtres
+      parameters:
+        - name: ville
+          in: query
+          schema:
+            type: string
+        - name: specialite
+          in: query
+          type: string
+        - name: statut
+          in: query
+          schema:
+            $ref: '#/components/schemas/StatutCollectivite'
+      responses:
+        '200':
+          description: Liste paginée
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/CollectiviteResume'
     post:
-      summary: Créer collectivité
+      tags: [Collectivités]
+      summary: Déposer une demande d'ouverture
+      description: |
+        Conditions préalables (vérifiées par le backend) :
+        - Au moins 10 membres dont 5 avec ancienneté fédération ≥ 6 mois
+        - Tous les postes spécifiques pourvus (président, adjoint, trésorier, secrétaire)
+        - Ville et spécialité définies
+        L'autorisation formelle de la fédération est obtenue via PATCH /collectivites/{id}/autorisation
       requestBody:
         required: true
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/NouvelleCollectivite'
+              $ref: '#/components/schemas/DemandeOuvertureCollectivite'
       responses:
         '201':
-          description: Créée
+          description: Demande enregistrée (statut = EN_ATTENTE)
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Collectivite'
-        '400':
+        '422':
           description: Conditions non remplies
-  /collectivites/{idCollectivite}/autorisation:
-    put:
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erreur'
+
+  /collectivites/{collectiviteId}:
+    get:
+      tags: [Collectivités]
+      summary: Détail d'une collectivité
       parameters:
-        - name: idCollectivite
-          in: path
-          required: true
-          schema:
-            type: integer
+        - $ref: '#/components/parametres/CollectiviteId'
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Collectivite'
+        '404':
+          $ref: '#/components/reponses/NonTrouve'
+
+  /collectivites/{collectiviteId}/autorisation:
+    patch:
+      tags: [Collectivités]
+      summary: Accorder ou refuser l'autorisation d'ouverture (fédération)
+      parameters:
+        - $ref: '#/components/parametres/CollectiviteId'
       requestBody:
         required: true
         content:
           application/json:
             schema:
               type: object
+              required: [statut]
               properties:
-                autorise: { type: boolean }
+                statut:
+                  type: string
+                  enum: [APPROUVEE, REFUSEE]
+                motif_refus:
+                  type: string
+                  description: Obligatoire si REFUSEE
       responses:
-        '200': { description: OK }
-        '404': { description: Non trouvée }
-  /collectivites/{idCollectivite}/membres:
+        '200':
+          description: Statut mis à jour
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Collectivite'
+        '409':
+          description: Déjà traitée
+
+  # ==============================================================
+  # SECTION B – MEMBRES (ADMISSION B-2, TRANSFERT, DÉMISSION)
+  # ==============================================================
+  /collectivites/{collectiviteId}/adhesions:
     post:
-      summary: Admission B-2
+      tags: [Membres]
+      summary: Candidature à l'adhésion (nouvelles règles B-2)
+      description: |
+        *Nouvelles conditions (21/04/2026) :*
+        - Être parrainé par *au moins deux membres confirmés* (ancienneté > 90j)
+        - Règle : nombre de parrains de la collectivité cible ≥ nombre de parrains extérieurs
+        - Fournir la nature de la relation avec chaque parrain (famille, ami, collègue, etc.)
+        - Payer 50 000 Ar de frais d'adhésion *+* intégralité des cotisations annuelles obligatoires de la collectivité
       parameters:
-        - name: idCollectivite
-          in: path
-          required: true
-          schema:
-            type: integer
+        - $ref: '#/components/parametres/CollectiviteId'
       requestBody:
         required: true
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/NouveauMembreV2'
+              $ref: '#/components/schemas/CandidatureAdhesion'
       responses:
         '201':
-          description: Admis
+          description: Membre inscrit (poste = JUNIOR par défaut)
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/Membre'
-        '400': { description: Conditions non satisfaites }
-    get:
+                $ref: '#/components/schemas/MembreDetail'
+        '400':
+          $ref: '#/components/reponses/RequeteInvalide'
+        '403':
+          description: Règle des parrains non respectée (cas typique : deux parrains extérieurs)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erreur'
+
+  /membres/{membreId}/changement-collectivite:
+    patch:
+      tags: [Membres]
+      summary: Transférer un membre vers une autre collectivité
       parameters:
-        - name: idCollectivite
-          in: path
-          required: true
-          schema:
-            type: integer
+        - $ref: '#/components/parametres/MembreId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [nouvelleCollectiviteId]
+              properties:
+                nouvelleCollectiviteId:
+                  type: integer
+                motif:
+                  type: string
+      responses:
+        '200':
+          description: Transfert effectué
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MembreDetail'
+
+  /membres/{membreId}/demission:
+    post:
+      tags: [Membres]
+      summary: Démission d'un membre
+      parameters:
+        - $ref: '#/components/parametres/MembreId'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                motif:
+                  type: string
+      responses:
+        '204':
+          description: Démission enregistrée (membre inactif)
+
+  # ==============================================================
+  # SECTION C – COTISATIONS ET PAIEMENTS
+  # ==============================================================
+  /collectivites/{collectiviteId}/plans-cotisation:
+    get:
+      tags: [Cotisations]
+      summary: Liste des plans de cotisation (annuels, mensuels)
+      parameters:
+        - $ref: '#/components/parametres/CollectiviteId'
         - name: actif
           in: query
           schema:
             type: boolean
       responses:
         '200':
-          description: Liste membres
           content:
             application/json:
               schema:
                 type: array
                 items:
-                  $ref: '#/components/schemas/Membre'
-  /membres/{idMembre}/deplacement:
+                  $ref: '#/components/schemas/PlanCotisation'
     post:
+      tags: [Cotisations]
+      summary: Créer un plan de cotisation (par le trésorier)
       parameters:
-        - name: idMembre
-          in: path
-          required: true
-          schema:
-            type: integer
+        - $ref: '#/components/parametres/CollectiviteId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreationPlanCotisation'
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PlanCotisation'
+
+  /collectivites/{collectiviteId}/paiements:
+    post:
+      tags: [Cotisations]
+      summary: Enregistrer un paiement (trésorier)
+      description: |
+        Pour un membre, montant, mode (espèce, virement, mobile money).
+        Un pourcentage (configurable) est automatiquement reversé à la fédération pour les cotisations périodiques.
+      parameters:
+        - $ref: '#/components/parametres/CollectiviteId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EnregistrementPaiement'
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Paiement'
+
+  /collectivites/{collectiviteId}/reversements:
+    post:
+      tags: [Cotisations]
+      summary: Reversement volontaire à la fédération (hors automatique)
+      parameters:
+        - $ref: '#/components/parametres/CollectiviteId'
       requestBody:
         required: true
         content:
           application/json:
             schema:
               type: object
+              required: [montant, dateReversement]
               properties:
-                nouvelleCollectiviteId: { type: integer }
+                montant:
+                  type: integer
+                  minimum: 1
+                dateReversement:
+                  type: string
+                  format: date
+                compteSourceId:
+                  type: integer
       responses:
-        '200': { description: OK }
-        '400': { description: Impossible }
-  /membres/{idMembre}/demission:
-    post:
-      parameters:
-        - name: idMembre
-          in: path
-          required: true
-          schema:
-            type: integer
-      responses:
-        '200': { description: OK }
-        '404': { description: Non trouvé }
-  /collectivites/{idCollectivite}/cotisations:
-    post:
-      parameters:
-        - name: idCollectivite
-          in: path
-          required: true
-          schema:
-            type: integer
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/Cotisation'
-      responses:
-        '201': { description: Enregistrée }
-  /collectivites/{idCollectivite}/cotisations/periode:
+        '201':
+          description: Reversement enregistré
+
+  # ==============================================================
+  # SECTION D – COMPTES (TRÉSORERIE)
+  # ==============================================================
+  /collectivites/{collectiviteId}/comptes:
     get:
+      tags: [Comptabilité]
+      summary: Lister les comptes de la collectivité
       parameters:
-        - name: idCollectivite
-          in: path
-          required: true
-          schema:
-            type: integer
-        - name: annee
-          in: query
-          schema:
-            type: integer
-      responses:
-        '200':
-          description: Reversement
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  montantReversement: { type: number }
-                  pourcentage: { type: number }
-  /collectivites/{idCollectivite}/comptes:
-    get:
-      parameters:
-        - name: idCollectivite
-          in: path
-          required: true
-          schema:
-            type: integer
+        - $ref: '#/components/parametres/CollectiviteId'
       responses:
         '200':
           content:
@@ -168,31 +315,213 @@ paths:
                 items:
                   $ref: '#/components/schemas/Compte'
     post:
+      tags: [Comptabilité]
+      summary: Ajouter un compte (bancaire ou mobile money)
+      description: |
+        Une seule caisse par collectivité (retourne 409 si déjà existante).
+        Le format RIB est validé (23 chiffres).
       parameters:
-        - name: idCollectivite
-          in: path
-          required: true
-          schema:
-            type: integer
+        - $ref: '#/components/parametres/CollectiviteId'
       requestBody:
         required: true
         content:
           application/json:
             schema:
               oneOf:
-                - $ref: '#/components/schemas/CompteBancaire'
-                - $ref: '#/components/schemas/CompteMobileMoney'
+                - $ref: '#/components/schemas/CreationCompteBancaire'
+                - $ref: '#/components/schemas/CreationCompteMobileMoney'
+                - $ref: '#/components/schemas/CreationCaisse'
       responses:
-        '201': { description: Créé }
-  /comptes/{idCompte}/solde:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Compte'
+        '409':
+          description: Caisse déjà existante
+
+  /comptes/{compteId}/mouvements:
     get:
+      tags: [Comptabilité]
+      summary: Historique des mouvements (entrées/sorties)
       parameters:
-        - name: idCompte
-          in: path
+        - $ref: '#/components/parametres/CompteId'
+        - name: dateDebut
+          in: query
+          schema:
+            type: string
+            format: date
+        - name: dateFin
+          in: query
+          schema:
+            type: string
+            format: date
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Mouvement'
+    post:
+      tags: [Comptabilité]
+      summary: Enregistrer un mouvement (trésorier)
+      parameters:
+        - $ref: '#/components/parametres/CompteId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreationMouvement'
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Mouvement'
+
+  /federation/comptes:
+    get:
+      tags: [Comptabilité]
+      summary: Comptes de la fédération (caisse, bancaires, mobile money)
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Compte'
+    post:
+      tags: [Comptabilité]
+      summary: Ajouter un compte à la fédération
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              oneOf:
+                - $ref: '#/components/schemas/CreationCompteBancaire'
+                - $ref: '#/components/schemas/CreationCompteMobileMoney'
+                - $ref: '#/components/schemas/CreationCaisse'
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Compte'
+
+  # ==============================================================
+  # SECTION E – ACTIVITÉS
+  # ==============================================================
+  /collectivites/{collectiviteId}/activites:
+    get:
+      tags: [Activités]
+      summary: Activités d'une collectivité (obligatoires + exceptionnelles)
+      parameters:
+        - $ref: '#/components/parametres/CollectiviteId'
+        - name: type
+          in: query
+          schema:
+            $ref: '#/components/schemas/TypeActivite'
+        - name: aPartirDe
+          in: query
+          schema:
+            type: string
+            format: date
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Activite'
+    post:
+      tags: [Activités]
+      summary: Créer une activité exceptionnelle
+      parameters:
+        - $ref: '#/components/parametres/CollectiviteId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreationActivite'
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Activite'
+
+  /federation/activites:
+    get:
+      tags: [Activités]
+      summary: Activités nationales planifiées par la fédération
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Activite'
+    post:
+      tags: [Activités]
+      summary: Planifier une activité fédérale
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreationActivite'
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Activite'
+
+  # ==============================================================
+  # SECTION F – ASSIDUITÉ
+  # ==============================================================
+  /activites/{activiteId}/presences:
+    post:
+      tags: [Assiduité]
+      summary: Relevé de présence (secrétaire)
+      description: |
+        Peut inclure des membres invités d'autres collectivités (leur présence n'affecte pas leur assiduité personnelle).
+        Un membre peut être excusé avec motif.
+      parameters:
+        - $ref: '#/components/parametres/ActiviteId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: array
+              items:
+                $ref: '#/components/schemas/SaisiePresence'
+      responses:
+        '201':
+          description: Présences enregistrées
+
+  /membres/{membreId}/assiduite:
+    get:
+      tags: [Assiduité]
+      summary: Taux d'assiduité d'un membre sur une période
+      parameters:
+        - $ref: '#/components/parametres/MembreId'
+        - name: dateDebut
+          in: query
           required: true
           schema:
-            type: integer
-        - name: date
+            type: string
+            format: date
+        - name: dateFin
           in: query
           required: true
           schema:
@@ -205,132 +534,53 @@ paths:
               schema:
                 type: object
                 properties:
-                  solde: { type: number }
-                  devise: { type: string }
-  /collectivites/{idCollectivite}/activites:
-    get:
-      parameters:
-        - name: idCollectivite
-          in: path
-          required: true
-          schema:
-            type: integer
-      responses:
-        '200':
-          content:
-            application/json:
-              schema:
-                type: array
-                items:
-                  $ref: '#/components/schemas/Activite'
+                  taux:
+                    type: number
+                    format: float
+                    description: Pourcentage 0-100
+                  activitesConcernees:
+                    type: integer
+                  presences:
+                    type: integer
+                  excuses:
+                    type: integer
+
+  # ==============================================================
+  # SECTION G – STATISTIQUES D'UNE COLLECTIVITÉ
+  # ==============================================================
+  /collectivites/{collectiviteId}/rapport-mensuel:
     post:
+      tags: [Statistiques locales]
+      summary: Envoi du rapport mensuel du président à la fédération
       parameters:
-        - name: idCollectivite
-          in: path
-          required: true
-          schema:
-            type: integer
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/ActiviteExceptionnelle'
-      responses:
-        '201': { description: Créée }
-  /federation/activites:
-    get:
-      responses:
-        '200':
-          content:
-            application/json:
-              schema:
-                type: array
-                items:
-                  $ref: '#/components/schemas/ActiviteFederation'
-  /activites/{idActivite}/presences:
-    post:
-      parameters:
-        - name: idActivite
-          in: path
-          required: true
-          schema:
-            type: integer
+        - $ref: '#/components/parametres/CollectiviteId'
       requestBody:
         required: true
         content:
           application/json:
             schema:
               type: object
+              required: [mois, tauxAssiduiteGlobal, nombreMembresActifs]
               properties:
-                presences:
-                  type: array
-                  items:
-                    type: object
-                    properties:
-                      idMembre: { type: integer }
-                      estExcusé: { type: boolean }
-                      motif: { type: string }
-                invitesExternes:
-                  type: array
-                  items:
-                    $ref: '#/components/schemas/MembreExterne'
+                mois:
+                  type: string
+                  format: date
+                tauxAssiduiteGlobal:
+                  type: number
+                  minimum: 0
+                  maximum: 100
+                nombreMembresActifs:
+                  type: integer
       responses:
-        '200': { description: Enregistrées }
-  /collectivites/{idCollectivite}/statistiques/mensuelles:
-    post:
-      parameters:
-        - name: idCollectivite
-          in: path
-          required: true
-          schema:
-            type: integer
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              properties:
-                mois: { type: string, format: date }
-                tauxAssiduiteGlobal: { type: number }
-                nombreMembresActifs: { type: integer }
-      responses:
-        '200': { description: Rapport reçu }
-  /collectivites/{idCollectivite}/statistiques/membres/{idMembre}:
+        '201':
+          description: Rapport reçu
+
+  /collectivites/{collectiviteId}/statistiques-membres:
     get:
+      tags: [Statistiques locales]
+      summary: Statistiques détaillées par membre actif (pour le président)
       parameters:
-        - name: idCollectivite
-          in: path
-          required: true
-          schema:
-            type: integer
-        - name: idMembre
-          in: path
-          required: true
-          schema:
-            type: integer
-        - name: dateDebut
-          in: query
-          required: true
-          schema:
-            type: string
-            format: date
-        - name: dateFin
-          in: query
-          required: true
-          schema:
-            type: string
-            format: date
-      responses:
-        '200':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/StatistiquesMembre'
-  /federation/statistiques/assiduite:
-    get:
-      parameters:
+        - $ref: '#/components/parametres/CollectiviteId'
         - name: dateDebut
           in: query
           required: true
@@ -350,9 +600,21 @@ paths:
               schema:
                 type: array
                 items:
-                  $ref: '#/components/schemas/StatAssiduiteCollectivite'
-  /federation/statistiques/cotisations-a-jour:
+                  $ref: '#/components/schemas/StatistiquesMembrePeriode'
+
+  # ==============================================================
+  # SECTION H – STATISTIQUES DE LA FÉDÉRATION (NOUVEAU 21/04)
+  # ==============================================================
+  /federation/statistiques:
     get:
+      tags: [Statistiques fédération]
+      summary: Rapport global (mensuel ou annuel) de la fédération
+      description: |
+        Fournit pour chaque collectivité :
+        - Taux d'assiduité global sur la période
+        - Pourcentage de membres à jour de cotisation
+        - Nombre de nouveaux adhérents
+        Utilisé par le secrétaire de la fédération pour l'assemblée générale annuelle.
       parameters:
         - name: dateDebut
           in: query
@@ -366,213 +628,555 @@ paths:
           schema:
             type: string
             format: date
+        - name: inclureClassement
+          in: query
+          schema:
+            type: boolean
+            default: true
       responses:
         '200':
+          description: Rapport fédération
           content:
             application/json:
               schema:
-                type: array
-                items:
-                  $ref: '#/components/schemas/StatCotisationCollectivite'
-  /federation/statistiques/nouveaux-adherents:
-    get:
-      parameters:
-        - name: dateDebut
-          in: query
-          required: true
-          schema:
-            type: string
-            format: date
-        - name: dateFin
-          in: query
-          required: true
-          schema:
-            type: string
-            format: date
-      responses:
-        '200':
-          content:
-            application/json:
-              schema:
-                type: array
-                items:
-                  $ref: '#/components/schemas/StatNouveauxAdherents'
+                $ref: '#/components/schemas/RapportFederation'
 
 components:
+  parametres:
+    CollectiviteId:
+      name: collectiviteId
+      in: path
+      required: true
+      schema:
+        type: integer
+    MembreId:
+      name: membreId
+      in: path
+      required: true
+      schema:
+        type: integer
+    ActiviteId:
+      name: activiteId
+      in: path
+      required: true
+      schema:
+        type: integer
+    CompteId:
+      name: compteId
+      in: path
+      required: true
+      schema:
+        type: integer
+
+  reponses:
+    NonTrouve:
+      description: Ressource non trouvée
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Erreur'
+    RequeteInvalide:
+      description: Données invalides
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Erreur'
+
   schemas:
-    Collectivite:
+    Erreur:
       type: object
       properties:
-        id: { type: integer }
-        numeroUnique: { type: string }
-        nomUnique: { type: string }
-        specialiteAgricole: { type: string }
-        ville: { type: string }
-        dateCreation: { type: string, format: date }
-        autorisationDelivree: { type: boolean }
-    NouvelleCollectivite:
+        code:
+          type: string
+        message:
+          type: string
+        details:
+          type: array
+          items:
+            type: string
+
+    StatutCollectivite:
+      type: string
+      enum: [EN_ATTENTE, APPROUVEE, REFUSEE]
+
+    # ----- Collectivités -----
+    CollectiviteResume:
+      type: object
+      properties:
+        id:
+          type: integer
+        numero:
+          type: string
+        nom:
+          type: string
+        ville:
+          type: string
+        specialite:
+          type: string
+        statut:
+          $ref: '#/components/schemas/StatutCollectivite'
+        dateCreation:
+          type: string
+          format: date
+
+    Collectivite:
+      allOf:
+        - $ref: '#/components/schemas/CollectiviteResume'
+        - type: object
+          properties:
+            dateAutorisation:
+              type: string
+              format: date
+              nullable: true
+            montantCotisationAnnuelleObligatoire:
+              type: integer
+              description: En Ariary
+            president:
+              $ref: '#/components/schemas/MembreResume'
+            presidentAdjoint:
+              $ref: '#/components/schemas/MembreResume'
+            tresorier:
+              $ref: '#/components/schemas/MembreResume'
+            secretaire:
+              $ref: '#/components/schemas/MembreResume'
+
+    DemandeOuvertureCollectivite:
       type: object
       required: [nom, ville, specialite, membresFondateurs]
       properties:
-        nom: { type: string }
-        ville: { type: string }
-        specialite: { type: string }
+        nom:
+          type: string
+        ville:
+          type: string
+        specialite:
+          type: string
         membresFondateurs:
           type: array
           minItems: 10
-          items: { type: integer }
-        postesSpecifiques:
-          type: object
+          items:
+            type: object
+            required: [membreId, poste]
+            properties:
+              membreId:
+                type: integer
+              poste:
+                type: string
+                enum: [PRESIDENT, PRESIDENT_ADJOINT, TRESORIER, SECRETAIRE, MEMBRE_CONFIRME, MEMBRE_JUNIOR]
+              ancienneteFederationMois:
+                type: integer
+                description: Vérifié automatiquement (>=6 pour 5 d'entre eux)
+
+    # ----- Membres -----
+    MembreResume:
+      type: object
+      properties:
+        id:
+          type: integer
+        nom:
+          type: string
+        prenom:
+          type: string
+        email:
+          type: string
+          format: email
+
+    MembreDetail:
+      allOf:
+        - $ref: '#/components/schemas/MembreResume'
+        - type: object
           properties:
-            presidentId: { type: integer }
-            presidentAdjointId: { type: integer }
-            tresorierId: { type: integer }
-            secretaireId: { type: integer }
-    Membre:
+            dateNaissance:
+              type: string
+              format: date
+            genre:
+              type: string
+              enum: [FEMININ, MASCULIN]
+            adresse:
+              type: string
+            metier:
+              type: string
+            telephone:
+              type: string
+            dateAdhesion:
+              type: string
+              format: date
+            posteActuel:
+              type: string
+              enum: [PRESIDENT, PRESIDENT_ADJOINT, TRESORIER, SECRETAIRE, MEMBRE_CONFIRME, MEMBRE_JUNIOR]
+            collectiviteId:
+              type: integer
+            actif:
+              type: boolean
+
+    CandidatureAdhesion:
       type: object
+      required:
+        - membre
+        - parrains
+        - preuvePaiementFraisAdhesion
+        - preuvePaiementCotisationsAnnuelles
       properties:
-        id: { type: integer }
-        nom: { type: string }
-        prenom: { type: string }
-        dateNaissance: { type: string, format: date }
-        genre: { type: string, enum: [FEMININ, MASCULIN] }
-        adresse: { type: string }
-        metier: { type: string }
-        telephone: { type: string }
-        email: { type: string }
-        dateAdhesion: { type: string, format: date }
-        poste: { type: string, enum: [PRESIDENT, PRESIDENT_ADJOINT, TRESORIER, SECRETAIRE, MEMBRE_CONFIRME, MEMBRE_JUNIOR] }
-        collectiviteId: { type: integer }
-    ParrainRelation:
-      type: object
-      required: [membreParrainId, natureRelation]
-      properties:
-        membreParrainId: { type: integer }
-        natureRelation: { type: string }
-    NouveauMembreV2:
-      type: object
-      required: [nom, prenom, dateNaissance, genre, adresse, telephone, email, parrains]
-      properties:
-        nom: { type: string }
-        prenom: { type: string }
-        dateNaissance: { type: string, format: date }
-        genre: { type: string, enum: [FEMININ, MASCULIN] }
-        adresse: { type: string }
-        metier: { type: string }
-        telephone: { type: string }
-        email: { type: string }
+        membre:
+          type: object
+          required: [nom, prenom, dateNaissance, genre, adresse, metier, telephone, email]
+          properties:
+            nom:
+              type: string
+            prenom:
+              type: string
+            dateNaissance:
+              type: string
+              format: date
+            genre:
+              $ref: '#/components/schemas/MembreDetail/properties/genre'
+            adresse:
+              type: string
+            metier:
+              type: string
+            telephone:
+              type: string
+            email:
+              type: string
+              format: email
         parrains:
           type: array
           minItems: 2
           items:
-            $ref: '#/components/schemas/ParrainRelation'
-        preuvePaiement: { type: string }
-    Cotisation:
+            type: object
+            required: [membreParrainId, natureRelation]
+            properties:
+              membreParrainId:
+                type: integer
+              natureRelation:
+                type: string
+                enum: [FAMILLE, AMI, COLLEGUE, PROFESSIONNEL, AUTRE]
+        preuvePaiementFraisAdhesion:
+          type: object
+          required: [montant, modePaiement, reference]
+          properties:
+            montant:
+              type: integer
+              const: 50000
+            modePaiement:
+              type: string
+              enum: [MOBILE_MONEY, VIREMENT_BANCAIRE]
+            reference:
+              type: string
+        preuvePaiementCotisationsAnnuelles:
+          type: object
+          required: [montant, modePaiement, reference]
+          properties:
+            montant:
+              type: integer
+              description: Doit correspondre au montant obligatoire de la collectivité
+            modePaiement:
+              type: string
+              enum: [MOBILE_MONEY, VIREMENT_BANCAIRE]
+            reference:
+              type: string
+
+    # ----- Cotisations -----
+    PlanCotisation:
       type: object
-      required: [idMembre, montant, dateEncaissement, modePaiement]
       properties:
-        idMembre: { type: integer }
-        montant: { type: number }
-        dateEncaissement: { type: string, format: date-time }
-        typeCotisation: { type: string, enum: [MENSUELLE, ANNUELLE, PONCTUELLE] }
-        modePaiement: { type: string, enum: [ESPECE, VIREMENT_BANCAIRE, MOBILE_MONEY] }
+        id:
+          type: integer
+        libelle:
+          type: string
+        periodicite:
+          type: string
+          enum: [MENSUELLE, ANNUELLE, PONCTUELLE]
+        montant:
+          type: integer
+        annee:
+          type: integer
+        actif:
+          type: boolean
+
+    CreationPlanCotisation:
+      type: object
+      required: [libelle, periodicite, montant]
+      properties:
+        libelle:
+          type: string
+        periodicite:
+          $ref: '#/components/schemas/PlanCotisation/properties/periodicite'
+        montant:
+          type: integer
+        annee:
+          type: integer
+
+    EnregistrementPaiement:
+      type: object
+      required: [membreId, planCotisationId, montant, datePaiement, modePaiement, compteCibleId]
+      properties:
+        membreId:
+          type: integer
+        planCotisationId:
+          type: integer
+        montant:
+          type: integer
+        datePaiement:
+          type: string
+          format: date
+        modePaiement:
+          type: string
+          enum: [ESPECE, VIREMENT_BANCAIRE, MOBILE_MONEY]
+        compteCibleId:
+          type: integer
+
+    Paiement:
+      allOf:
+        - $ref: '#/components/schemas/EnregistrementPaiement'
+        - type: object
+          properties:
+            id:
+              type: integer
+            dateEnregistrement:
+              type: string
+              format: date-time
+            tresorierId:
+              type: integer
+
+    # ----- Comptes -----
     Compte:
       type: object
-      discriminator: { propertyName: type }
+      properties:
+        id:
+          type: integer
+        type:
+          type: string
+          enum: [CAISSE, BANCAIRE, MOBILE_MONEY]
+        soldeActuel:
+          type: integer
+        titulaire:
+          type: string
+        details:
+          oneOf:
+            - $ref: '#/components/schemas/DetailsBancaire'
+            - $ref: '#/components/schemas/DetailsMobileMoney'
+
+    DetailsBancaire:
+      type: object
+      properties:
+        banque:
+          type: string
+          enum: [BRED, MCB, BMOI, BOA, BGFI, AFG, ACCES_BANQUE, BAOBAB, SIPEM]
+        numeroComplet:
+          type: string
+          pattern: '^\d{23}$'
+          description: 5+5+11+2 chiffres
+
+    DetailsMobileMoney:
+      type: object
+      properties:
+        service:
+          type: string
+          enum: [ORANGE_MONEY, MVOLA, AIRTEL_MONEY]
+        numeroTelephone:
+          type: string
+          pattern: '^[0-9]{10}$'
+
+    CreationCompteBancaire:
+      type: object
+      required: [type, titulaire, details]
+      properties:
+        type:
+          type: string
+          const: BANCAIRE
+        titulaire:
+          type: string
+        details:
+          $ref: '#/components/schemas/DetailsBancaire'
+
+    CreationCompteMobileMoney:
+      type: object
+      required: [type, titulaire, details]
+      properties:
+        type:
+          type: string
+          const: MOBILE_MONEY
+        titulaire:
+          type: string
+        details:
+          $ref: '#/components/schemas/DetailsMobileMoney'
+
+    CreationCaisse:
+      type: object
       required: [type]
       properties:
-        id: { type: integer }
-        type: { type: string, enum: [CAISSE, BANCAIRE, MOBILE_MONEY] }
-        soldeActuel: { type: number }
-    CompteBancaire:
-      allOf:
-        - $ref: '#/components/schemas/Compte'
-        - type: object
-          properties:
-            titulaire: { type: string }
-            banque:
-              type: string
-              enum: [BRED, MCB, BMOI, BOA, BGFI, AFG, ACCES_BANQUE, BAOBAB, SIPEM]
-            numeroCompte:
-              type: string
-              pattern: '^\d{5}\d{5}\d{11}\d{2}$'
-    CompteMobileMoney:
-      allOf:
-        - $ref: '#/components/schemas/Compte'
-        - type: object
-          properties:
-            titulaire: { type: string }
-            service:
-              type: string
-              enum: [OrangeMoney, Mvola, AirtelMoney]
-            telephone:
-              type: string
-              pattern: '^\+261[0-9]{9}$'
+        type:
+          type: string
+          const: CAISSE
+
+    Mouvement:
+      type: object
+      properties:
+        id:
+          type: integer
+        date:
+          type: string
+          format: date-time
+        sens:
+          type: string
+          enum: [ENTREE, SORTIE]
+        montant:
+          type: integer
+        libelle:
+          type: string
+        compteId:
+          type: integer
+
+    CreationMouvement:
+      type: object
+      required: [sens, montant, libelle, date]
+      properties:
+        sens:
+          $ref: '#/components/schemas/Mouvement/properties/sens'
+        montant:
+          type: integer
+        libelle:
+          type: string
+        date:
+          type: string
+          format: date
+
+    # ----- Activités -----
+    TypeActivite:
+      type: string
+      enum: [ASSEMBLEE_GENERALE_MENSUELLE, FORMATION_JUNIOR, EXCEPTIONNELLE, FEDERATION_NATIONALE]
+
     Activite:
       type: object
       properties:
-        id: { type: integer }
-        nom: { type: string }
-        date: { type: string, format: date-time }
-        type: { type: string, enum: [ASSEMBLEE_GENERALE, FORMATION_JUNIOR, EXCEPTIONNELLE, FEDERATION] }
-        obligatoire: { type: boolean }
+        id:
+          type: integer
+        titre:
+          type: string
+        type:
+          $ref: '#/components/schemas/TypeActivite'
+        date:
+          type: string
+          format: date
+        obligatoirePour:
+          type: string
+          enum: [TOUS, UNIQUEMENT_JUNIORS, UNIQUEMENT_CERTAINS]
+        collectiviteId:
+          type: integer
+          nullable: true
+        federationId:
+          type: integer
+          nullable: true
+
+    CreationActivite:
+      type: object
+      required: [titre, type, date, obligatoirePour]
+      properties:
+        titre:
+          type: string
+        type:
+          $ref: '#/components/schemas/TypeActivite'
+        date:
+          type: string
+          format: date
+        obligatoirePour:
+          $ref: '#/components/schemas/Activite/properties/obligatoirePour'
         membresCibles:
           type: array
           items:
-            $ref: '#/components/schemas/Membre'
-    ActiviteExceptionnelle:
+            type: integer
+          description: Si obligatoirePour = UNIQUEMENT_CERTAINS
+
+    # ----- Assiduité -----
+    SaisiePresence:
       type: object
-      required: [nom, date, obligatoire]
+      required: [membreId, present]
       properties:
-        nom: { type: string }
-        date: { type: string, format: date-time }
-        obligatoire: { type: boolean }
-        membresCibles:
+        membreId:
+          type: integer
+        present:
+          type: boolean
+        excuse:
+          type: boolean
+        motifExcuse:
+          type: string
+        estInvite:
+          type: boolean
+          description: Membre d'une autre collectivité
+
+    # ----- Statistiques -----
+    StatistiquesMembrePeriode:
+      type: object
+      properties:
+        membreId:
+          type: integer
+        nom:
+          type: string
+        prenom:
+          type: string
+        tauxAssiduite:
+          type: number
+          format: float
+        montantTotalEncaisse:
+          type: integer
+        montantImpayePotentiel:
+          type: integer
+
+    RapportFederation:
+      type: object
+      properties:
+        dateDebut:
+          type: string
+          format: date
+        dateFin:
+          type: string
+          format: date
+        synthese:
+          type: object
+          properties:
+            nombreCollectivites:
+              type: integer
+            totalMembresActifs:
+              type: integer
+            moyenneAssiduiteGlobale:
+              type: number
+            pourcentageMembresAJour:
+              type: number
+            totalNouveauxAdherents:
+              type: integer
+        collectivites:
           type: array
-          items: { type: integer }
-    ActiviteFederation:
-      type: object
-      properties:
-        id: { type: integer }
-        nom: { type: string }
-        date: { type: string, format: date-time }
-        collectivitesInvitees:
-          type: array
-          items: { type: integer }
-    MembreExterne:
-      type: object
-      properties:
-        idMembre: { type: integer }
-        collectiviteOrigine: { type: integer }
-    StatistiquesMembre:
-      type: object
-      properties:
-        idMembre: { type: integer }
-        tauxAssiduite: { type: number }
-        totalEncaisse: { type: number }
-        totalImpaye: { type: number }
-    StatAssiduiteCollectivite:
-      type: object
-      properties:
-        collectiviteId: { type: integer }
-        collectiviteNom: { type: string }
-        tauxAssiduiteGlobal: { type: number }
-    StatCotisationCollectivite:
-      type: object
-      properties:
-        collectiviteId: { type: integer }
-        collectiviteNom: { type: string }
-        pourcentageAJour: { type: number }
-        nombreMembresTotal: { type: integer }
-        nombreMembresAJour: { type: integer }
-    StatNouveauxAdherents:
-      type: object
-      properties:
-        collectiviteId: { type: integer }
-        collectiviteNom: { type: string }
-        nouveauxAdherents: { type: integer }
-    Erreur:
-      type: object
-      properties:
-        code: { type: integer }
-        message: { type: string }
+          items:
+            type: object
+            properties:
+              collectiviteId:
+                type: integer
+              nom:
+                type: string
+              tauxAssiduiteGlobal:
+                type: number
+              pourcentageMembresAJourCotisation:
+                type: number
+              nouveauxAdherents:
+                type: integer
+        classement:
+          type: object
+          properties:
+            meilleureCollectivite:
+              type: object
+              properties:
+                id:
+                  type: integer
+                nom:
+                  type: string
+                tauxAssiduite:
+                  type: number
+            aAmeliorer:
+              type: object
+              properties:
+                id:
+                  type: integer
+                nom:
+                  type: string
+                tauxAssiduite:
+                  type: number
